@@ -5,7 +5,7 @@
     "rewrite-core/src/test/java/org/openrewrite/internal/StringUtilsTest.java",
     "rewrite-core/src/test/java/org/openrewrite/internal/NameCaseConventionTest.java",
     "rewrite-core/src/test/java/org/openrewrite/semver/CaretRangeTest.java",
-    "rewrite-core/src/test/java/org/openrewrite/semver/TildeRangeTest.java"
+    "rewrite-core/src/test/java/org/openrewrite/SingletonTest.java"
   ],
   "validation_test_file_count": 5,
   "validation_tests_executed": null
