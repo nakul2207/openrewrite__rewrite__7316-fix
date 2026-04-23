@@ -1,0 +1,26 @@
+FROM eclipse-temurin:25-jdk
+
+RUN _jh="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" && ln -sfn "$_jh" /opt/helix-jdk
+ENV JAVA_HOME=/opt/helix-jdk
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl tar gnupg xz-utils python3 python3-venv python3-pip python3-dev build-essential && rm -rf /var/lib/apt/lists/*
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/* && npm install -g npm@latest
+
+RUN mkdir -p /opt/jdks /usr/lib/jvm && curl -fsSL "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk21.tar.gz && tar -xzf /tmp/jdk21.tar.gz -C /opt/jdks && rm /tmp/jdk21.tar.gz && JDK21_DIR="$(find /opt/jdks -maxdepth 1 -type d -name 'jdk-21*' | head -n1)" && ln -sfn "$JDK21_DIR" /opt/jdks/jdk-21 && curl -fsSL "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk17.tar.gz && tar -xzf /tmp/jdk17.tar.gz -C /opt/jdks && rm /tmp/jdk17.tar.gz && JDK17_DIR="$(find /opt/jdks -maxdepth 1 -type d -name 'jdk-17*' | head -n1)" && ln -sfn "$JDK17_DIR" /opt/jdks/jdk-17 && curl -fsSL "https://api.adoptium.net/v3/binary/latest/11/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk11.tar.gz && tar -xzf /tmp/jdk11.tar.gz -C /opt/jdks && rm /tmp/jdk11.tar.gz && JDK11_DIR="$(find /opt/jdks -maxdepth 1 -type d -name 'jdk-11*' | head -n1)" && ln -sfn "$JDK11_DIR" /opt/jdks/jdk-11 && curl -fsSL "https://api.adoptium.net/v3/binary/latest/8/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk8.tar.gz && tar -xzf /tmp/jdk8.tar.gz -C /opt/jdks && rm /tmp/jdk8.tar.gz && JDK8_DIR="$(find /opt/jdks -maxdepth 1 -type d -name 'jdk8*' | head -n1)" && ln -sfn "$JDK8_DIR" /opt/jdks/jdk-8 && ln -sfn /opt/jdks/jdk-8 /usr/lib/jvm/temurin-8-jdk-amd64 && ln -sfn /opt/jdks/jdk-11 /usr/lib/jvm/temurin-11-jdk-amd64 && ln -sfn /opt/jdks/jdk-17 /usr/lib/jvm/temurin-17-jdk-amd64 && ln -sfn /opt/jdks/jdk-21 /usr/lib/jvm/temurin-21-jdk-amd64 && ln -sfn /opt/java/openjdk /usr/lib/jvm/temurin-25-jdk-amd64
+
+ENV GRADLE_OPTS="-Xmx2g -Dorg.gradle.java.installations.paths=/opt/jdks/jdk-8,/opt/jdks/jdk-11,/opt/jdks/jdk-17,/opt/jdks/jdk-21,/opt/java/openjdk -Dorg.gradle.java.installations.auto-download=false"
+
+RUN mkdir -p /root/.gradle/init.d && printf '%s\n' 'allprojects {' ' tasks.withType(Test).configureEach {' ' filter {' ' setFailOnNoMatchingTests(false)' ' }' ' }' '}' > /root/.gradle/init.d/no-fail-on-empty.gradle
+
+WORKDIR /app
+
+COPY . .
+
+RUN chmod +x gradlew && git init -q && git add -A && git -c user.email=ci@local -c user.name=ci commit -q -m init && ./gradlew dependencies --no-daemon -Dorg.gradle.java.installations.paths=/opt/jdks/jdk-8,/opt/jdks/jdk-11,/opt/jdks/jdk-17,/opt/jdks/jdk-21,/opt/java/openjdk -Dorg.gradle.java.installations.auto-download=false
+
+CMD ["sh", "-c", "./gradlew test --no-daemon --continue -x :rewrite-csharp:test -x :rewrite-csharp:csharpBuild -x :rewrite-csharp:compileJava -x :rewrite-csharp:compileTestJava -Dorg.gradle.java.installations.paths=/opt/jdks/jdk-8,/opt/jdks/jdk-11,/opt/jdks/jdk-17,/opt/jdks/jdk-21,/opt/java/openjdk -Dorg.gradle.java.installations.auto-download=false"]

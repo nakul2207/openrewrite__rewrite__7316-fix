@@ -1,0 +1,12 @@
+{
+  "test_validation_mode": "subset",
+  "validation_test_files": [
+    "rewrite-core/src/test/java/org/openrewrite/PathUtilsTest.java",
+    "rewrite-core/src/test/java/org/openrewrite/internal/StringUtilsTest.java",
+    "rewrite-core/src/test/java/org/openrewrite/internal/NameCaseConventionTest.java",
+    "rewrite-core/src/test/java/org/openrewrite/semver/CaretRangeTest.java",
+    "rewrite-core/src/test/java/org/openrewrite/semver/TildeRangeTest.java"
+  ],
+  "validation_test_file_count": 5,
+  "validation_tests_executed": null
+}
