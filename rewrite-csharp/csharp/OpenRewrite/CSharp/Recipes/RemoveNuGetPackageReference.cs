@@ -35,7 +35,12 @@ public class RemoveNuGetPackageReference : ScanningRecipe<DotNetBuildContext>
         Example = "Newtonsoft.Json")]
     public string PackageName { get; set; } = "";
 
-    public override DotNetBuildContext GetInitialValue(ExecutionContext ctx) => DotNetBuildContext.GetOrCreate(ctx);
+    public override DotNetBuildContext GetInitialValue(ExecutionContext ctx)
+    {
+        if (string.IsNullOrWhiteSpace(PackageName))
+            throw new ArgumentException("PackageName must not be empty");
+        return DotNetBuildContext.GetOrCreate(ctx);
+    }
 
     public override ITreeVisitor<ExecutionContext> GetScanner(DotNetBuildContext acc) => new BuildContextScanner();
 
@@ -64,8 +69,8 @@ public class RemoveNuGetPackageReference : ScanningRecipe<DotNetBuildContext>
             var t = (Tag)base.VisitTag(tag, ctx);
             if (t.Name == "PackageReference")
             {
-                var include = t.GetAttributeValue("Include");
-                if (include != null && GlobMatcher.Matches(include, packageName))
+                var name = GlobMatcher.GetPackageReferenceName(t);
+                if (name != null && GlobMatcher.Matches(name, packageName))
                 {
                     _modified = true;
                     DoAfterVisit(new RemoveContentVisitor<ExecutionContext>(t, true, false));

@@ -37,9 +37,27 @@ internal static class DotNetRestore
 
     internal record RestoreResult(int ExitCode, string Stdout, string Stderr, TimeSpan Elapsed, bool TimedOut);
 
+    /// <summary>
+    /// On macOS, /var and /tmp are "firmlinks" to /private/var and /private/tmp,
+    /// which are not detected as regular symlinks by .NET. Normalize both forms
+    /// so that Path.GetFullPath produces a canonical key for deduplication.
+    /// </summary>
+    private static string NormalizePath(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        if (OperatingSystem.IsMacOS())
+        {
+            if (fullPath.StartsWith("/var/"))
+                fullPath = "/private" + fullPath;
+            else if (fullPath.StartsWith("/tmp/"))
+                fullPath = "/private" + fullPath;
+        }
+        return fullPath;
+    }
+
     public static async Task<RestoreResult> RunAsync(string path, CancellationToken ct)
     {
-        var key = Path.GetFullPath(path);
+        var key = NormalizePath(path);
 
         // Fast path: already restored in this process
         lock (Restored)
@@ -514,7 +532,12 @@ public class SolutionParser
     }
 
     /// <summary>
-    /// Creates a DotNetProject marker by reading TFM and SDK from the .csproj XML.
+    /// Creates a DotNetProject marker by reading TFM and SDK from MSBuild-evaluated
+    /// properties when available, falling back to raw XML parsing.
+    /// The SDK is sourced from MSBuild evaluation (handles inherited SDKs from
+    /// Directory.Build.props). TFMs are sourced from XML (MSBuild splits multi-TFM
+    /// projects into per-TFM evaluations, losing the full list).
+    /// Also checks Directory.Build.props for inherited TFM/SDK.
     /// </summary>
     private static DotNetProject CreateDotNetProjectMarker(string projectPath, string projectName)
     {
@@ -523,22 +546,73 @@ public class SolutionParser
 
         try
         {
+            // Read TFM/TFMs from raw XML (MSBuild splits multi-TFM projects into
+            // separate evaluations, making the full list unavailable from a single
+            // MSBuild Project)
             var doc = XDocument.Load(projectPath);
             var root = doc.Root;
             if (root != null)
             {
-                sdk = root.Attribute("Sdk")?.Value;
+                sdk ??= root.Attribute("Sdk")?.Value;
 
-                var tfm = root.Elements("PropertyGroup").Elements("TargetFramework").FirstOrDefault()?.Value;
-                if (tfm != null)
-                    tfms.Add(tfm);
-
-                var tfmList = root.Elements("PropertyGroup").Elements("TargetFrameworks").FirstOrDefault()?.Value;
-                if (tfmList != null)
+                foreach (var pg in root.Elements("PropertyGroup"))
                 {
-                    foreach (var t in tfmList.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                        if (!tfms.Contains(t))
-                            tfms.Add(t);
+                    var tfm = pg.Element("TargetFramework")?.Value;
+                    if (tfm != null && !tfms.Contains(tfm))
+                        tfms.Add(tfm);
+
+                    var tfmList = pg.Element("TargetFrameworks")?.Value;
+                    if (tfmList != null)
+                    {
+                        foreach (var t in tfmList.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            if (!tfms.Contains(t))
+                                tfms.Add(t);
+                    }
+                }
+            }
+
+            // Check Directory.Build.props for inherited TFM/SDK
+            var projectDir = Path.GetDirectoryName(projectPath);
+            if (projectDir != null)
+            {
+                var dir = projectDir;
+                while (dir != null)
+                {
+                    var buildProps = Path.Combine(dir, "Directory.Build.props");
+                    if (File.Exists(buildProps))
+                    {
+                        try
+                        {
+                            var propsDoc = XDocument.Load(buildProps);
+                            var propsRoot = propsDoc.Root;
+                            if (propsRoot != null)
+                            {
+                                sdk ??= propsRoot.Attribute("Sdk")?.Value;
+                                foreach (var pg in propsRoot.Elements("PropertyGroup"))
+                                {
+                                    var tfm = pg.Element("TargetFramework")?.Value;
+                                    if (tfm != null && !tfms.Contains(tfm))
+                                        tfms.Add(tfm);
+
+                                    var tfmList = pg.Element("TargetFrameworks")?.Value;
+                                    if (tfmList != null)
+                                    {
+                                        foreach (var t in tfmList.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                                            if (!tfms.Contains(t))
+                                                tfms.Add(t);
+                                    }
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            // Best effort — skip if unreadable
+                        }
+                        break;
+                    }
+                    var parent = Path.GetDirectoryName(dir);
+                    if (parent == dir) break;
+                    dir = parent;
                 }
             }
         }

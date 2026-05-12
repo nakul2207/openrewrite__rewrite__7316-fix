@@ -29,35 +29,47 @@ public sealed class MSBuildProject : Marker, IRpcCodec<MSBuildProject>, IEquatab
     public IDictionary<string, PropertyValue> Properties { get; }
     public IList<PackageSource> PackageSources { get; }
     public IList<TargetFramework> TargetFrameworks { get; }
+    public bool ManagePackageVersionsCentrally { get; }
+    public IList<PackageVersion> CentralPackageVersions { get; }
 
     public MSBuildProject(
         Guid id,
         string? sdk = null,
         IDictionary<string, PropertyValue>? properties = null,
         IList<PackageSource>? packageSources = null,
-        IList<TargetFramework>? targetFrameworks = null)
+        IList<TargetFramework>? targetFrameworks = null,
+        bool managePackageVersionsCentrally = false,
+        IList<PackageVersion>? centralPackageVersions = null)
     {
         Id = id;
         Sdk = sdk;
         Properties = properties ?? new Dictionary<string, PropertyValue>();
         PackageSources = packageSources ?? [];
         TargetFrameworks = targetFrameworks ?? [];
+        ManagePackageVersionsCentrally = managePackageVersionsCentrally;
+        CentralPackageVersions = centralPackageVersions ?? [];
     }
 
     public MSBuildProject WithId(Guid id) =>
-        id == Id ? this : new(id, Sdk, Properties, PackageSources, TargetFrameworks);
+        id == Id ? this : new(id, Sdk, Properties, PackageSources, TargetFrameworks, ManagePackageVersionsCentrally, CentralPackageVersions);
 
     public MSBuildProject WithSdk(string? sdk) =>
-        sdk == Sdk ? this : new(Id, sdk, Properties, PackageSources, TargetFrameworks);
+        sdk == Sdk ? this : new(Id, sdk, Properties, PackageSources, TargetFrameworks, ManagePackageVersionsCentrally, CentralPackageVersions);
 
     public MSBuildProject WithProperties(IDictionary<string, PropertyValue> properties) =>
-        ReferenceEquals(properties, Properties) ? this : new(Id, Sdk, properties, PackageSources, TargetFrameworks);
+        ReferenceEquals(properties, Properties) ? this : new(Id, Sdk, properties, PackageSources, TargetFrameworks, ManagePackageVersionsCentrally, CentralPackageVersions);
 
     public MSBuildProject WithPackageSources(IList<PackageSource> packageSources) =>
-        ReferenceEquals(packageSources, PackageSources) ? this : new(Id, Sdk, Properties, packageSources, TargetFrameworks);
+        ReferenceEquals(packageSources, PackageSources) ? this : new(Id, Sdk, Properties, packageSources, TargetFrameworks, ManagePackageVersionsCentrally, CentralPackageVersions);
 
     public MSBuildProject WithTargetFrameworks(IList<TargetFramework> targetFrameworks) =>
-        ReferenceEquals(targetFrameworks, TargetFrameworks) ? this : new(Id, Sdk, Properties, PackageSources, targetFrameworks);
+        ReferenceEquals(targetFrameworks, TargetFrameworks) ? this : new(Id, Sdk, Properties, PackageSources, targetFrameworks, ManagePackageVersionsCentrally, CentralPackageVersions);
+
+    public MSBuildProject WithManagePackageVersionsCentrally(bool managePackageVersionsCentrally) =>
+        managePackageVersionsCentrally == ManagePackageVersionsCentrally ? this : new(Id, Sdk, Properties, PackageSources, TargetFrameworks, managePackageVersionsCentrally, CentralPackageVersions);
+
+    public MSBuildProject WithCentralPackageVersions(IList<PackageVersion> centralPackageVersions) =>
+        ReferenceEquals(centralPackageVersions, CentralPackageVersions) ? this : new(Id, Sdk, Properties, PackageSources, TargetFrameworks, ManagePackageVersionsCentrally, centralPackageVersions);
 
     public void RpcSend(MSBuildProject after, RpcSendQueue q)
     {
@@ -76,6 +88,10 @@ public sealed class MSBuildProject : Marker, IRpcCodec<MSBuildProject>, IEquatab
         q.GetAndSendList(after, m => m.TargetFrameworks,
             tf => tf.TargetFrameworkMoniker,
             tf => tf.RpcSend(tf, q));
+        q.GetAndSend(after, m => m.ManagePackageVersionsCentrally);
+        q.GetAndSendList(after, m => m.CentralPackageVersions,
+            pv => pv.Include,
+            pv => pv.RpcSend(pv, q));
     }
 
     public MSBuildProject RpcReceive(MSBuildProject before, RpcReceiveQueue q)
@@ -101,7 +117,10 @@ public sealed class MSBuildProject : Marker, IRpcCodec<MSBuildProject>, IEquatab
             .WithPackageSources(q.ReceiveList(before.PackageSources,
                 ps => ps.RpcReceive(ps, q))!)
             .WithTargetFrameworks(q.ReceiveList(before.TargetFrameworks,
-                tf => tf.RpcReceive(tf, q))!);
+                tf => tf.RpcReceive(tf, q))!)
+            .WithManagePackageVersionsCentrally(q.ReceiveAndGet<bool, bool>(before.ManagePackageVersionsCentrally, x => x))
+            .WithCentralPackageVersions(q.ReceiveList(before.CentralPackageVersions,
+                pv => pv.RpcReceive(pv, q))!);
     }
 
     public bool Equals(MSBuildProject? other) => other is not null && Id == other.Id;
@@ -172,28 +191,34 @@ public sealed class PackageReference : IRpcCodec<PackageReference>
     public string Include { get; }
     public string? RequestedVersion { get; }
     public string? ResolvedVersion { get; }
+    public string? VersionOverride { get; }
 
-    public PackageReference(string include, string? requestedVersion = null, string? resolvedVersion = null)
+    public PackageReference(string include, string? requestedVersion = null, string? resolvedVersion = null, string? versionOverride = null)
     {
         Include = include;
         RequestedVersion = requestedVersion;
         ResolvedVersion = resolvedVersion;
+        VersionOverride = versionOverride;
     }
 
     public PackageReference WithInclude(string include) =>
-        include == Include ? this : new(include, RequestedVersion, ResolvedVersion);
+        include == Include ? this : new(include, RequestedVersion, ResolvedVersion, VersionOverride);
 
     public PackageReference WithRequestedVersion(string? requestedVersion) =>
-        requestedVersion == RequestedVersion ? this : new(Include, requestedVersion, ResolvedVersion);
+        requestedVersion == RequestedVersion ? this : new(Include, requestedVersion, ResolvedVersion, VersionOverride);
 
     public PackageReference WithResolvedVersion(string? resolvedVersion) =>
-        resolvedVersion == ResolvedVersion ? this : new(Include, RequestedVersion, resolvedVersion);
+        resolvedVersion == ResolvedVersion ? this : new(Include, RequestedVersion, resolvedVersion, VersionOverride);
+
+    public PackageReference WithVersionOverride(string? versionOverride) =>
+        versionOverride == VersionOverride ? this : new(Include, RequestedVersion, ResolvedVersion, versionOverride);
 
     public void RpcSend(PackageReference after, RpcSendQueue q)
     {
         q.GetAndSend(after, pr => pr.Include);
         q.GetAndSend(after, pr => pr.RequestedVersion);
         q.GetAndSend(after, pr => pr.ResolvedVersion);
+        q.GetAndSend(after, pr => pr.VersionOverride);
     }
 
     public PackageReference RpcReceive(PackageReference before, RpcReceiveQueue q)
@@ -201,7 +226,8 @@ public sealed class PackageReference : IRpcCodec<PackageReference>
         return before
             .WithInclude(q.Receive(before.Include)!)
             .WithRequestedVersion(q.Receive(before.RequestedVersion))
-            .WithResolvedVersion(q.Receive(before.ResolvedVersion));
+            .WithResolvedVersion(q.Receive(before.ResolvedVersion))
+            .WithVersionOverride(q.Receive(before.VersionOverride));
     }
 }
 
@@ -273,6 +299,37 @@ public sealed class ProjectReference : IRpcCodec<ProjectReference>
     public ProjectReference RpcReceive(ProjectReference before, RpcReceiveQueue q)
     {
         return before.WithInclude(q.Receive(before.Include)!);
+    }
+}
+
+public sealed class PackageVersion : IRpcCodec<PackageVersion>
+{
+    public string Include { get; }
+    public string? Version { get; }
+
+    public PackageVersion(string include, string? version = null)
+    {
+        Include = include;
+        Version = version;
+    }
+
+    public PackageVersion WithInclude(string include) =>
+        include == Include ? this : new(include, Version);
+
+    public PackageVersion WithVersion(string? version) =>
+        version == Version ? this : new(Include, version);
+
+    public void RpcSend(PackageVersion after, RpcSendQueue q)
+    {
+        q.GetAndSend(after, pv => pv.Include);
+        q.GetAndSend(after, pv => pv.Version);
+    }
+
+    public PackageVersion RpcReceive(PackageVersion before, RpcReceiveQueue q)
+    {
+        return before
+            .WithInclude(q.Receive(before.Include)!)
+            .WithVersion(q.Receive(before.Version));
     }
 }
 

@@ -42,43 +42,53 @@ public static class MSBuildProjectHelper
     #region Marker creation
 
     /// <summary>
-    ///     Creates an MSBuildProject marker. Only the Sdk attribute is read from the XML document.
-    ///     All dependency and framework metadata comes from project.assets.json.
+    ///     Creates an MSBuildProject marker. The Sdk attribute and PropertyGroup elements
+    ///     are read from the XML document. All dependency and framework metadata comes
+    ///     from project.assets.json.
     /// </summary>
-    /// <param name="doc">The parsed XML document (only Sdk attribute is read).</param>
+    /// <param name="doc">The parsed XML document.</param>
     /// <param name="rootDir">Root directory for resolving project.assets.json and nuget.config.</param>
     public static MSBuildProject? CreateMarker(Document doc, string? rootDir = null)
     {
         var root = doc.Root;
         var sdk = root.GetAttributeValue("Sdk");
+        var properties = ScanPropertiesFromXml(doc);
+        var packageVersionList = ScanPackageVersionsFromXml(doc);
+        var manageCentrally = properties.TryGetValue("ManagePackageVersionsCentrally", out var cpv)
+            && bool.TryParse(cpv.Value, out var val) && val;
 
         if (rootDir == null)
-            return new MSBuildProject(Guid.NewGuid(), sdk);
+            return new MSBuildProject(Guid.NewGuid(), sdk, properties, null, null, manageCentrally, packageVersionList);
 
         var projectDir = Path.GetDirectoryName(Path.Combine(rootDir, doc.SourcePath));
         if (projectDir == null)
-            return new MSBuildProject(Guid.NewGuid(), sdk);
+            return new MSBuildProject(Guid.NewGuid(), sdk, properties, null, null, manageCentrally, packageVersionList);
 
         var assetsPath = Path.Combine(projectDir, "obj", "project.assets.json");
         if (!File.Exists(assetsPath))
-            return new MSBuildProject(Guid.NewGuid(), sdk);
+            return new MSBuildProject(Guid.NewGuid(), sdk, properties, null, null, manageCentrally, packageVersionList);
 
         try
         {
-            return CreateFromAssetsJson(sdk, assetsPath, projectDir);
+            return CreateFromAssetsJson(sdk, assetsPath, projectDir, doc, properties, manageCentrally, packageVersionList);
         }
         catch (Exception ex)
         {
             Log.Debug("Failed to read project.assets.json at {Path}: {Error}", assetsPath, ex.Message);
-            return new MSBuildProject(Guid.NewGuid(), sdk);
+            return new MSBuildProject(Guid.NewGuid(), sdk, properties, null, null, manageCentrally, packageVersionList);
         }
     }
 
-    private static MSBuildProject CreateFromAssetsJson(string? sdk, string assetsPath, string projectDir)
+    private static MSBuildProject CreateFromAssetsJson(
+        string? sdk, string assetsPath, string projectDir,
+        Document doc,
+        IDictionary<string, PropertyValue> xmlProperties,
+        bool manageCentrally,
+        IList<PackageVersion> packageVersions)
     {
         var json = File.ReadAllText(assetsPath);
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        using var jDoc = JsonDocument.Parse(json);
+        var root = jDoc.RootElement;
 
         // Read declared dependencies per TFM from project.frameworks
         var declaredDeps = ReadDeclaredDependencies(root);
@@ -88,6 +98,9 @@ public static class MSBuildProjectHelper
 
         // Read project references from libraries (type=project)
         var projectRefs = ReadProjectReferences(root, projectDir);
+
+        // Read VersionOverride from PackageReference elements in the XML
+        var versionOverrides = ScanVersionOverridesFromXml(doc);
 
         // Build per-TFM metadata
         var tfmList = new List<TargetFramework>();
@@ -109,7 +122,8 @@ public static class MSBuildProjectHelper
                     pkgRefs = pkgRefs.Select(pr =>
                     {
                         resolvedLookup.TryGetValue(pr.Include, out var resolvedVersion);
-                        return pr.WithResolvedVersion(resolvedVersion);
+                        var versionOverride = versionOverrides.GetValueOrDefault(pr.Include);
+                        return pr.WithResolvedVersion(resolvedVersion).WithVersionOverride(versionOverride);
                     }).ToList();
                 }
 
@@ -126,9 +140,11 @@ public static class MSBuildProjectHelper
         return new MSBuildProject(
             Guid.NewGuid(),
             sdk,
-            new Dictionary<string, PropertyValue>(),
+            xmlProperties,
             packageSources,
-            tfmList);
+            tfmList,
+            manageCentrally,
+            packageVersions);
     }
 
     private static Dictionary<string, IList<PackageReference>> ReadDeclaredDependencies(JsonElement root)
@@ -368,6 +384,99 @@ public static class MSBuildProjectHelper
                 var key = element.Attribute("key")?.Value;
                 if (key != null) sources.RemoveAll(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
             }
+    }
+
+    #endregion
+
+    #region XML scanning helpers
+
+    /// <summary>
+    ///     Scans a csproj XML document for PropertyGroup elements and returns
+    ///     a dictionary of property name -> PropertyValue (value + source path).
+    ///     Excludes properties like TargetFramework/TargetFrameworks that are
+    ///     tracked separately in the marker.
+    /// </summary>
+    private static IDictionary<string, PropertyValue> ScanPropertiesFromXml(Document doc)
+    {
+        var result = new Dictionary<string, PropertyValue>();
+        var root = doc.Root;
+        if (root.ContentList == null) return result;
+
+        foreach (var content in root.ContentList)
+        {
+            if (content is not Tag child || child.Name != "PropertyGroup" || child.ContentList == null)
+                continue;
+
+            foreach (var prop in child.ContentList)
+            {
+                if (prop is not Tag propTag) continue;
+                var name = propTag.Name;
+                if (name is "TargetFramework" or "TargetFrameworks" or "OutputType" or "ImplicitUsings" or "Nullable")
+                    continue;
+                var val = propTag.GetValue();
+                if (val == null) continue;
+                result.TryAdd(name, new PropertyValue(val, doc.SourcePath));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    ///     Scans the XML document for PackageVersion elements in ItemGroup elements.
+    ///     These represent Central Package Management version declarations.
+    /// </summary>
+    private static IList<PackageVersion> ScanPackageVersionsFromXml(Document doc)
+    {
+        var result = new List<PackageVersion>();
+        var root = doc.Root;
+        if (root.ContentList == null) return result;
+
+        foreach (var content in root.ContentList)
+        {
+            if (content is not Tag child || child.Name != "ItemGroup" || child.ContentList == null)
+                continue;
+
+            foreach (var item in child.ContentList)
+            {
+                if (item is not Tag itemTag || itemTag.Name != "PackageVersion") continue;
+                var include = itemTag.GetAttributeValue("Include");
+                if (include == null) continue;
+                var version = itemTag.GetAttributeValue("Version");
+                result.Add(new PackageVersion(include, version));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    ///     Scans the XML document for PackageReference elements that have a
+    ///     VersionOverride attribute and returns a dictionary of package name -> version override value.
+    /// </summary>
+    private static Dictionary<string, string> ScanVersionOverridesFromXml(Document doc)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var root = doc.Root;
+        if (root.ContentList == null) return result;
+
+        foreach (var content in root.ContentList)
+        {
+            if (content is not Tag child || child.Name != "ItemGroup" || child.ContentList == null)
+                continue;
+
+            foreach (var item in child.ContentList)
+            {
+                if (item is not Tag itemTag || itemTag.Name != "PackageReference") continue;
+                var include = itemTag.GetAttributeValue("Include");
+                if (include == null) continue;
+                var versionOverride = itemTag.GetAttributeValue("VersionOverride");
+                if (versionOverride != null)
+                    result[include] = versionOverride;
+            }
+        }
+
+        return result;
     }
 
     #endregion

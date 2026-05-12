@@ -232,6 +232,378 @@ public class AddNuGetPackageReferenceTests : RewriteTest
                   </PropertyGroup>
                   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
                     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Serilog" Version="3.0.0" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithCPM()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                    <PackageVersion Include="Serilog" Version="3.0.0" />
+                  </ItemGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Serilog" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithCPMNoVersion()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = null
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Serilog" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithCPMAndVersionOverride()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                VersionOverride = "3.1.0"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Serilog" VersionOverride="3.1.0" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageAlreadyPresentViaCPM()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "FluentAssertions",
+                Version = "7.0.0"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageVersion Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithPrivateAssets()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                PrivateAssets = "all"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" PrivateAssets="all" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithIncludeAssets()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                IncludeAssets = "build;analyzers"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" IncludeAssets="build;analyzers" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithExcludeAssets()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                ExcludeAssets = "runtime"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" ExcludeAssets="runtime" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithAllAssetAttributes()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                PrivateAssets = "all",
+                IncludeAssets = "build;analyzers",
+                ExcludeAssets = "runtime"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" PrivateAssets="all" IncludeAssets="build;analyzers" ExcludeAssets="runtime" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithTargetFramework()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                TargetFramework = "net8.0"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
+                    <PackageReference Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" />
+                  </ItemGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
+                    <PackageReference Include="FluentAssertions" Version="6.0.0" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void AddPackageWithTargetFrameworkNoMatch()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new AddNuGetPackageReference
+            {
+                PackageName = "Serilog",
+                Version = "3.0.0",
+                TargetFramework = "net9.0"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                  </ItemGroup>
+                  <ItemGroup>
                     <PackageReference Include="Serilog" Version="3.0.0" />
                   </ItemGroup>
                 </Project>

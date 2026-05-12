@@ -29,7 +29,8 @@ public class ChangeDotNetTargetFramework : ScanningRecipe<DotNetBuildContext>
 
     public override string Description =>
         "Changes the `<TargetFramework>` or `<TargetFrameworks>` value in .csproj files. " +
-        "For multi-TFM projects, replaces the matching framework within the semicolon-delimited list.";
+        "For multi-TFM projects, replaces the matching framework within the semicolon-delimited list. " +
+        "Handles conditional PropertyGroups and TFM values inherited from Directory.Build.props.";
 
     [Option(DisplayName = "Old target framework",
         Description = "The target framework moniker to replace (e.g., net8.0).",
@@ -41,7 +42,14 @@ public class ChangeDotNetTargetFramework : ScanningRecipe<DotNetBuildContext>
         Example = "net9.0")]
     public string NewTargetFramework { get; set; } = "";
 
-    public override DotNetBuildContext GetInitialValue(ExecutionContext ctx) => DotNetBuildContext.GetOrCreate(ctx);
+    public override DotNetBuildContext GetInitialValue(ExecutionContext ctx)
+    {
+        if (string.IsNullOrWhiteSpace(OldTargetFramework))
+            throw new ArgumentException("OldTargetFramework must not be empty");
+        if (string.IsNullOrWhiteSpace(NewTargetFramework))
+            throw new ArgumentException("NewTargetFramework must not be empty");
+        return DotNetBuildContext.GetOrCreate(ctx);
+    }
 
     public override ITreeVisitor<ExecutionContext> GetScanner(DotNetBuildContext acc) => new BuildContextScanner();
 
@@ -60,6 +68,38 @@ public class ChangeDotNetTargetFramework : ScanningRecipe<DotNetBuildContext>
         {
             _modified = false;
             var d = (Document)base.VisitDocument(document, ctx);
+
+            // Try property reference resolution: if TFM comes from a property
+            // defined in this document, update the property definition instead
+            if (!_modified)
+            {
+                var marker = document.Markers.FindFirst<MSBuildProject>();
+                if (marker != null && marker.Properties.TryGetValue("TargetFramework", out var tfmProp))
+                {
+                    // TFM may come from Directory.Build.props — check if defined here or imported
+                    if (tfmProp.Value == oldTfm && tfmProp.DefinedIn != null)
+                    {
+                        // Find the property definition tag and update it
+                        foreach (var content in d.Root.ContentList ?? [])
+                        {
+                            if (content is Tag pg && pg.Name == "PropertyGroup" && pg.ContentList != null)
+                            {
+                                foreach (var prop in pg.ContentList)
+                                {
+                                    if (prop is Tag propTag && propTag.Name == "TargetFramework" && propTag.GetValue() == oldTfm)
+                                    {
+                                        _modified = true;
+                                        DoAfterVisit(new ChangeTagValueVisitor<ExecutionContext>(propTag, newTfm));
+                                        break;
+                                    }
+                                }
+                                if (_modified) break;
+                            }
+                        }
+                    }
+                }
+            }
+
             if (_modified)
                 DoAfterVisit(MSBuildProjectHelper.RegenerateMarkerVisitor());
             return d;

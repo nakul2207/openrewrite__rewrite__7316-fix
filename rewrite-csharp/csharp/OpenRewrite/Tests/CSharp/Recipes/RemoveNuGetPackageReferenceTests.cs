@@ -239,4 +239,62 @@ public class RemoveNuGetPackageReferenceTests : RewriteTest
             )
         );
     }
+
+    [Fact]
+    public void RemovePackageWithUpdateAttribute()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new RemoveNuGetPackageReference
+            {
+                PackageName = "Newtonsoft.Json"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Update="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Serilog" Version="3.0.0" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void RemovePackageWithGlobNoMatch()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new RemoveNuGetPackageReference
+            {
+                PackageName = "Fake.Package.*"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+                    <PackageReference Include="Serilog" Version="3.0.0" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
 }

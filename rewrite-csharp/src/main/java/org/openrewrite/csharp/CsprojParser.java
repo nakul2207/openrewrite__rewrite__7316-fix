@@ -27,7 +27,9 @@ import org.openrewrite.xml.tree.Xml;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.openrewrite.Tree.randomId;
@@ -60,7 +62,9 @@ public class CsprojParser implements Parser {
 
     /**
      * Creates an MSBuildProject marker by extracting metadata from the XML structure.
-     * Extracts the Sdk attribute, target frameworks, and package references.
+     * Extracts the Sdk attribute, properties from PropertyGroup, target frameworks,
+     * package references with VersionOverride, central package management info,
+     * and package version declarations.
      */
     static @Nullable MSBuildProject createMarkerFromXml(Xml.Document doc) {
         Xml.Tag root = doc.getRoot();
@@ -71,14 +75,66 @@ public class CsprojParser implements Parser {
         // Extract Sdk attribute from <Project Sdk="...">
         String sdk = getAttributeValue(root, "Sdk");
 
+        // Extract properties from PropertyGroup elements
+        Map<String, MSBuildProject.PropertyValue> properties = extractProperties(doc);
+
         // Extract target frameworks and package references
         List<MSBuildProject.TargetFramework> targetFrameworks = extractTargetFrameworks(root);
+
+        // Extract CPM info
+        boolean managePackageVersionsCentrally = "true".equalsIgnoreCase(
+                getPropertyValue(properties, "ManagePackageVersionsCentrally"));
+        List<MSBuildProject.PackageVersion> centralPackageVersions = extractPackageVersions(root);
 
         return MSBuildProject.builder()
                 .id(randomId())
                 .sdk(sdk)
+                .properties(properties)
                 .targetFrameworks(targetFrameworks)
+                .managePackageVersionsCentrally(managePackageVersionsCentrally)
+                .centralPackageVersions(centralPackageVersions)
                 .build();
+    }
+
+    /**
+     * Extracts MSBuild properties from PropertyGroup elements in the document.
+     * Returns a map of property name -> PropertyValue(value, sourcePath).
+     */
+    private static Map<String, MSBuildProject.PropertyValue> extractProperties(Xml.Document doc) {
+        Map<String, MSBuildProject.PropertyValue> result = new LinkedHashMap<>();
+        Xml.Tag root = doc.getRoot();
+        if (root == null) return result;
+
+        Path sourcePath = doc.getSourcePath();
+
+        for (Xml.Tag propertyGroup : findChildTags(root, "PropertyGroup")) {
+            if (propertyGroup.getContent() == null) continue;
+            for (org.openrewrite.xml.tree.Content content : propertyGroup.getContent()) {
+                if (content instanceof Xml.Tag) {
+                    Xml.Tag propTag = (Xml.Tag) content;
+                    String name = propTag.getName();
+                    // Skip standard SDK-style properties tracked separately
+                    if ("TargetFramework".equals(name) || "TargetFrameworks".equals(name) ||
+                            "OutputType".equals(name) || "ImplicitUsings".equals(name) ||
+                            "Nullable".equals(name)) {
+                        continue;
+                    }
+                    String value = getTagTextValue(propTag);
+                    if (value != null) {
+                        result.putIfAbsent(name, new MSBuildProject.PropertyValue(value, sourcePath));
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Looks up a property value by name from the properties map.
+     */
+    private static @Nullable String getPropertyValue(Map<String, MSBuildProject.PropertyValue> properties, String name) {
+        MSBuildProject.PropertyValue pv = properties.get(name);
+        return pv != null ? pv.getValue() : null;
     }
 
     private static List<MSBuildProject.TargetFramework> extractTargetFrameworks(Xml.Tag root) {
@@ -118,9 +174,11 @@ public class CsprojParser implements Parser {
                 String include = getAttributeValue(pkgRef, "Include");
                 if (include != null) {
                     String version = getAttributeValue(pkgRef, "Version");
+                    String versionOverride = getAttributeValue(pkgRef, "VersionOverride");
                     packageReferences.add(MSBuildProject.PackageReference.builder()
                             .include(include)
                             .requestedVersion(version)
+                            .versionOverride(versionOverride)
                             .build());
                 }
             }
@@ -133,6 +191,26 @@ public class CsprojParser implements Parser {
                     .targetFramework(tfm)
                     .packageReferences(packageReferences)
                     .build());
+        }
+        return result;
+    }
+
+    /**
+     * Extracts PackageVersion elements from ItemGroup elements (Central Package Management).
+     */
+    private static List<MSBuildProject.PackageVersion> extractPackageVersions(Xml.Tag root) {
+        List<MSBuildProject.PackageVersion> result = new ArrayList<>();
+        for (Xml.Tag itemGroup : findChildTags(root, "ItemGroup")) {
+            for (Xml.Tag pvTag : findChildTags(itemGroup, "PackageVersion")) {
+                String include = getAttributeValue(pvTag, "Include");
+                if (include != null) {
+                    String version = getAttributeValue(pvTag, "Version");
+                    result.add(MSBuildProject.PackageVersion.builder()
+                            .include(include)
+                            .version(version)
+                            .build());
+                }
+            }
         }
         return result;
     }

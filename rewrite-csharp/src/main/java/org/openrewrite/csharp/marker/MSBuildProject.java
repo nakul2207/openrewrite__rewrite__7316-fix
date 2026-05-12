@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
@@ -88,6 +89,22 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
     @Builder.Default
     List<TargetFramework> targetFrameworks = emptyList();
 
+    /**
+     * Whether Central Package Management is enabled for this project
+     * (i.e., ManagePackageVersionsCentrally is true in Directory.Packages.props).
+     */
+    @With
+    @Builder.Default
+    boolean managePackageVersionsCentrally = false;
+
+    /**
+     * Central package version declarations from Directory.Packages.props,
+     * represented as PackageVersion items in ItemGroup elements.
+     */
+    @With
+    @Builder.Default
+    List<PackageVersion> centralPackageVersions = emptyList();
+
     @Override
     public void rpcSend(MSBuildProject after, RpcSendQueue q) {
         q.getAndSend(after, Marker::getId);
@@ -103,6 +120,10 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
         q.getAndSendList(after, MSBuildProject::getTargetFrameworks,
                 TargetFramework::getTargetFramework,
                 tf -> tf.rpcSend(tf, q));
+        q.getAndSend(after, MSBuildProject::isManagePackageVersionsCentrally);
+        q.getAndSendList(after, MSBuildProject::getCentralPackageVersions,
+                PackageVersion::getInclude,
+                pv -> pv.rpcSend(pv, q));
     }
 
     @Override
@@ -128,7 +149,11 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
                 .withPackageSources(q.receiveList(before.packageSources,
                         ps -> ps.rpcReceive(ps, q)))
                 .withTargetFrameworks(q.receiveList(before.targetFrameworks,
-                        tf -> tf.rpcReceive(tf, q)));
+                        tf -> tf.rpcReceive(tf, q)))
+                .withManagePackageVersionsCentrally(
+                        q.receiveAndGet(before.managePackageVersionsCentrally, (Function<Boolean, Boolean>) x -> x))
+                .withCentralPackageVersions(q.receiveList(before.centralPackageVersions,
+                        pv -> pv.rpcReceive(pv, q)));
     }
 
     /**
@@ -181,6 +206,8 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
      * A declared NuGet package reference from the .csproj or Directory.Packages.props.
      * Tracks both the raw (requested) and MSBuild-evaluated (resolved) version,
      * enabling recipes to decide whether to update a property or a literal.
+     * When Central Package Management is active, versionOverride stores the
+     * VersionOverride attribute value if present.
      */
     @Value
     @With
@@ -195,11 +222,15 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
         @Nullable
         String resolvedVersion;
 
+        @Nullable
+        String versionOverride;
+
         @Override
         public void rpcSend(PackageReference after, RpcSendQueue q) {
             q.getAndSend(after, PackageReference::getInclude);
             q.getAndSend(after, PackageReference::getRequestedVersion);
             q.getAndSend(after, PackageReference::getResolvedVersion);
+            q.getAndSend(after, PackageReference::getVersionOverride);
         }
 
         @Override
@@ -207,7 +238,8 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
             return before
                     .withInclude(q.receive(before.include))
                     .withRequestedVersion(q.receive(before.requestedVersion))
-                    .withResolvedVersion(q.receive(before.resolvedVersion));
+                    .withResolvedVersion(q.receive(before.resolvedVersion))
+                    .withVersionOverride(q.receive(before.versionOverride));
         }
     }
 
@@ -269,6 +301,35 @@ public class MSBuildProject implements Marker, Serializable, RpcCodec<MSBuildPro
         @Override
         public ProjectReference rpcReceive(ProjectReference before, RpcReceiveQueue q) {
             return before.withInclude(q.receive(before.include));
+        }
+    }
+
+    /**
+     * A central package version declaration from Directory.Packages.props.
+     * Represents a &lt;PackageVersion Include="..." Version="..." /&gt; element
+     * used in Central Package Management.
+     */
+    @Value
+    @With
+    @Builder
+    @AllArgsConstructor
+    public static class PackageVersion implements Serializable, RpcCodec<PackageVersion> {
+        String include;
+
+        @Nullable
+        String version;
+
+        @Override
+        public void rpcSend(PackageVersion after, RpcSendQueue q) {
+            q.getAndSend(after, PackageVersion::getInclude);
+            q.getAndSend(after, PackageVersion::getVersion);
+        }
+
+        @Override
+        public PackageVersion rpcReceive(PackageVersion before, RpcReceiveQueue q) {
+            return before
+                    .withInclude(q.receive(before.include))
+                    .withVersion(q.receive(before.version));
         }
     }
 

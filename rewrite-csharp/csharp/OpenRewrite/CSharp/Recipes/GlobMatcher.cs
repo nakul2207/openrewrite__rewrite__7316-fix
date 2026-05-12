@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 using System.Text.RegularExpressions;
+using OpenRewrite.Xml;
 
 namespace OpenRewrite.CSharp.Recipes;
 
@@ -33,5 +34,19 @@ public static class GlobMatcher
             .Replace("\\*", ".*")
             .Replace("\\?", ".") + "$";
         return Regex.IsMatch(value, regexPattern, RegexOptions.IgnoreCase);
+    }
+
+    /// <summary>
+    /// Gets the package reference name from a PackageReference tag, checking
+    /// the Include attribute first, then falling back to the Update attribute.
+    /// Some SDK-style .csproj files use &lt;PackageReference Update="..." /&gt;
+    /// instead of Include for certain patterns.
+    /// </summary>
+    /// <returns>The package name, or null if neither attribute is present.</returns>
+    public static string? GetPackageReferenceName(Tag tag)
+    {
+        var name = tag.GetAttributeValue("Include");
+        if (name != null) return name;
+        return tag.GetAttributeValue("Update");
     }
 }

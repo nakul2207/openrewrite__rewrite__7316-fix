@@ -807,6 +807,76 @@ public class UpgradeNuGetPackageVersionTests : RewriteTest
     }
 
     [Fact]
+    public void UpgradeVersionOverride()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new UpgradeNuGetPackageVersion
+            {
+                PackageName = "Newtonsoft.Json",
+                NewVersion = "14.0.1"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" VersionOverride="13.0.3" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" VersionOverride="14.0.1" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
+    public void UpgradeVersionOverrideToProperty()
+    {
+        RewriteRun(
+            spec => spec.SetRecipe(new UpgradeNuGetPackageVersion
+            {
+                PackageName = "Newtonsoft.Json",
+                NewVersion = "14.0.1"
+            }),
+            CsProj(
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <NsVersion>13.0.3</NsVersion>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" VersionOverride="$(NsVersion)" />
+                  </ItemGroup>
+                </Project>
+                """,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net8.0</TargetFramework>
+                    <NsVersion>14.0.1</NsVersion>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Newtonsoft.Json" VersionOverride="$(NsVersion)" />
+                  </ItemGroup>
+                </Project>
+                """
+            )
+        );
+    }
+
+    [Fact]
     public void UpgradePropertyUsedByMultipleTargetedPackages()
     {
         RewriteRun(

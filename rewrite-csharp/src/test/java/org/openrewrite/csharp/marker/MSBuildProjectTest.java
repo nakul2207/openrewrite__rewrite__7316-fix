@@ -39,8 +39,11 @@ class MSBuildProjectTest {
 
     @Test
     void builderCreatesFullMarker() {
-        MSBuildProject.PackageReference ref = new MSBuildProject.PackageReference(
-          "Newtonsoft.Json", "$(NJVersion)", "13.0.3");
+        MSBuildProject.PackageReference ref = MSBuildProject.PackageReference.builder()
+          .include("Newtonsoft.Json")
+          .requestedVersion("$(NJVersion)")
+          .resolvedVersion("13.0.3")
+          .build();
 
         MSBuildProject.ResolvedPackage resolved = MSBuildProject.ResolvedPackage.builder()
           .name("Newtonsoft.Json")
@@ -110,17 +113,25 @@ class MSBuildProjectTest {
 
     @Test
     void multiTfmProject() {
+        MSBuildProject.PackageReference fooRef = MSBuildProject.PackageReference.builder()
+          .include("Foo")
+          .requestedVersion("1.0.0")
+          .resolvedVersion("1.0.0")
+          .build();
+        MSBuildProject.PackageReference barRef = MSBuildProject.PackageReference.builder()
+          .include("Bar")
+          .requestedVersion("2.0.0")
+          .resolvedVersion("2.0.0")
+          .build();
+
         MSBuildProject.TargetFramework net8 = MSBuildProject.TargetFramework.builder()
           .targetFramework("net8.0")
-          .packageReferences(singletonList(
-            new MSBuildProject.PackageReference("Foo", "1.0.0", "1.0.0")))
+          .packageReferences(singletonList(fooRef))
           .build();
 
         MSBuildProject.TargetFramework netStandard = MSBuildProject.TargetFramework.builder()
           .targetFramework("netstandard2.0")
-          .packageReferences(java.util.Arrays.asList(
-            new MSBuildProject.PackageReference("Foo", "1.0.0", "1.0.0"),
-            new MSBuildProject.PackageReference("Bar", "2.0.0", "2.0.0")))
+          .packageReferences(java.util.Arrays.asList(fooRef, barRef))
           .build();
 
         MSBuildProject marker = MSBuildProject.builder()

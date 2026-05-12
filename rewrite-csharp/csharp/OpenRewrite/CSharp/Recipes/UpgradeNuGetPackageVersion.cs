@@ -137,12 +137,37 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
 
             // Scan this document's XML for property definitions
             ScanPropertyDefinitions(doc, sourcePath, propertyDefinitions);
+
+            // Supplement with properties from marker (which now includes properties from XML PropertyGroups)
+            if (marker != null)
+            {
+                foreach (var (propName, pv) in marker.Properties)
+                {
+                    if (propertyDefinitions.ContainsKey(propName))
+                        continue;
+                    var definedIn = pv.DefinedIn ?? sourcePath;
+                    propertyDefinitions[propName] = [(definedIn, pv.Value)];
+                }
+            }
+
+            // Also handle VersionOverride: if a PackageReference has VersionOverride,
+            // track it as a property-like reference for upgrade purposes
+            ScanPackageReferenceVersionOverrideUsage(doc, packagesByProperty);
         }
 
         // Also scan XML for PackageVersion elements (CPM in Directory.Packages.props)
+        // Prefer marker's CPM info when available, fall back to XML scanning
         foreach (var (sourcePath, doc) in acc.BuildContext.Documents)
         {
-            ScanPackageVersionElements(doc, acc, anyMarker);
+            var marker = doc.Markers.FindFirst<MSBuildProject>();
+            if (marker is { ManagePackageVersionsCentrally: true } && marker.CentralPackageVersions.Count > 0)
+            {
+                ScanPackageVersionElementsFromMarker(marker, acc);
+            }
+            else
+            {
+                ScanPackageVersionElements(doc, acc, anyMarker);
+            }
         }
 
         // For packages that use property references and weren't resolved from the marker
@@ -225,6 +250,8 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
     /// Scans raw XML for PackageReference elements whose Version attribute contains a
     /// property reference like $(PropertyName). The marker has MSBuild-resolved values,
     /// so we read the XML directly to discover property-based versioning.
+    /// Also checks child element Version tags for property references,
+    /// and the Update attribute as a fallback name source.
     /// </summary>
     private static void ScanPackageReferencePropertyUsage(Document doc,
         Dictionary<string, HashSet<string>> packagesByProperty)
@@ -241,18 +268,39 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
             {
                 if (item is not Tag itemTag || itemTag.Name != "PackageReference") continue;
 
-                var include = itemTag.GetAttributeValue("Include");
-                var version = itemTag.GetAttributeValue("Version");
-                if (include == null || version == null || !IsPropertyReference(version))
-                    continue;
+                var name = GlobMatcher.GetPackageReferenceName(itemTag);
+                if (name == null) continue;
 
-                var propName = ExtractPropertyName(version);
-                if (!packagesByProperty.TryGetValue(propName, out var users))
+                // Check Version attribute
+                var version = itemTag.GetAttributeValue("Version");
+                if (version != null && IsPropertyReference(version))
                 {
-                    users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    packagesByProperty[propName] = users;
+                    var propName = ExtractPropertyName(version);
+                    if (!packagesByProperty.TryGetValue(propName, out var users))
+                    {
+                        users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        packagesByProperty[propName] = users;
+                    }
+                    users.Add(name);
+                    continue;
                 }
-                users.Add(include);
+
+                // Check Version child element for property references
+                var versionChild = itemTag.GetChild("Version");
+                if (versionChild != null)
+                {
+                    var childValue = versionChild.GetValue() ?? "";
+                    if (IsPropertyReference(childValue))
+                    {
+                        var propName = ExtractPropertyName(childValue);
+                        if (!packagesByProperty.TryGetValue(propName, out var users))
+                        {
+                            users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            packagesByProperty[propName] = users;
+                        }
+                        users.Add(name);
+                    }
+                }
             }
         }
     }
@@ -284,6 +332,65 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
                 }
                 defs.Add((sourcePath, val));
             }
+        }
+    }
+
+    /// <summary>
+    /// Scans for PackageReference elements with a VersionOverride attribute.
+    /// When CPM is active, VersionOverride provides a per-package version override
+    /// that should be treated like a Version attribute for upgrade purposes.
+    /// Checks both Include and Update attributes for the package name.
+    /// </summary>
+    private static void ScanPackageReferenceVersionOverrideUsage(Document doc,
+        Dictionary<string, HashSet<string>> packagesByProperty)
+    {
+        var root = doc.Root;
+        if (root.ContentList == null) return;
+
+        foreach (var content in root.ContentList)
+        {
+            if (content is not Tag child || child.Name != "ItemGroup" || child.ContentList == null)
+                continue;
+
+            foreach (var item in child.ContentList)
+            {
+                if (item is not Tag itemTag || itemTag.Name != "PackageReference") continue;
+
+                var name = GlobMatcher.GetPackageReferenceName(itemTag);
+                var versionOverride = itemTag.GetAttributeValue("VersionOverride");
+                if (name == null || versionOverride == null)
+                    continue;
+
+                // If VersionOverride is a property reference, track it like a property-based version
+                if (IsPropertyReference(versionOverride))
+                {
+                    var propName = ExtractPropertyName(versionOverride);
+                    if (!packagesByProperty.TryGetValue(propName, out var users))
+                    {
+                        users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        packagesByProperty[propName] = users;
+                    }
+                    users.Add(name);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves versions from marker's CentralPackageVersions list (preferred over XML scanning).
+    /// </summary>
+    private void ScanPackageVersionElementsFromMarker(MSBuildProject marker, Accumulator acc)
+    {
+        foreach (var cpv in marker.CentralPackageVersions)
+        {
+            if (!GlobMatcher.Matches(cpv.Include, PackageName))
+                continue;
+
+            if (cpv.Version == null) continue;
+
+            var targetVersion = ResolveTargetVersion(cpv.Include, cpv.Version, marker, NewVersion, IncludePrerelease);
+            if (targetVersion != null)
+                acc.ResolvedVersions.TryAdd(cpv.Include, targetVersion);
         }
     }
 
@@ -346,26 +453,43 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
 
             if (t.Name == "PackageReference")
             {
-                var include = t.GetAttributeValue("Include");
-                if (include != null && GlobMatcher.Matches(include, packageName))
+                var name = GlobMatcher.GetPackageReferenceName(t);
+                if (name != null && GlobMatcher.Matches(name, packageName))
                 {
-                    var targetVersion = acc.ResolvedVersions.GetValueOrDefault(include);
+                    var targetVersion = acc.ResolvedVersions.GetValueOrDefault(name);
                     if (targetVersion != null)
                     {
                         var versionAttr = t.GetAttributeValue("Version");
-                        if (versionAttr != null && !IsPropertyReference(versionAttr) && versionAttr != targetVersion)
+                        var versionOverrideAttr = t.GetAttributeValue("VersionOverride");
+
+                        // Priority: VersionOverride > Version > versionless (CPM)
+                        if (versionOverrideAttr != null)
                         {
-                            t = t.ChangeAttribute("Version", targetVersion);
+                            if (!IsPropertyReference(versionOverrideAttr) && versionOverrideAttr != targetVersion)
+                                t = t.ChangeAttribute("VersionOverride", targetVersion);
+                        }
+                        else if (versionAttr != null)
+                        {
+                            if (!IsPropertyReference(versionAttr) && versionAttr != targetVersion)
+                                t = t.ChangeAttribute("Version", targetVersion);
                         }
 
-                        if (versionAttr == null)
+                        if (versionAttr == null && versionOverrideAttr == null)
                         {
                             var versionTag = t.GetChild("Version");
                             if (versionTag != null)
                             {
                                 var currentValue = versionTag.GetValue() ?? "";
-                                if (currentValue != targetVersion)
+                                // Handle property reference in child element too
+                                if (IsPropertyReference(currentValue))
+                                {
+                                    // Property will be updated by the property-handling code below;
+                                    // no action needed here since it's already tracked in PropertyUpdates
+                                }
+                                else if (currentValue != targetVersion)
+                                {
                                     DoAfterVisit(new ChangeTagValueVisitor<ExecutionContext>(versionTag, targetVersion));
+                                }
                             }
                         }
                     }
@@ -383,6 +507,18 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
                         var versionAttr = t.GetAttributeValue("Version");
                         if (versionAttr != null && !IsPropertyReference(versionAttr) && versionAttr != targetVersion)
                             t = t.ChangeAttribute("Version", targetVersion);
+
+                        // Also handle child-element Version under PackageVersion
+                        if (versionAttr == null)
+                        {
+                            var versionTag = t.GetChild("Version");
+                            if (versionTag != null)
+                            {
+                                var currentValue = versionTag.GetValue() ?? "";
+                                if (currentValue != targetVersion)
+                                    DoAfterVisit(new ChangeTagValueVisitor<ExecutionContext>(versionTag, targetVersion));
+                            }
+                        }
                     }
                 }
             }
@@ -473,9 +609,12 @@ public class UpgradeNuGetPackageVersion : ScanningRecipe<UpgradeNuGetPackageVers
         {
             var versions = FetchVersionsFromSource(packageName, source.Url);
             if (versions.Count > 0) return versions;
+            Log.Warning("UpgradeNuGetPackageVersion: NuGet source {Source} returned no versions for {Package}",
+                source.Key, packageName);
         }
 
         // Fall back to nuget.org
+        Log.Warning("UpgradeNuGetPackageVersion: falling back to nuget.org for {Package}", packageName);
         return FetchVersionsFromFlatContainer(packageName, "https://api.nuget.org/v3-flatcontainer/");
     }
 

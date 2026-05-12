@@ -25,6 +25,7 @@ using Newtonsoft.Json.Serialization;
 using OpenRewrite.Core;
 using OpenRewrite.Core.Rpc;
 using OpenRewrite.Java;
+using OpenRewrite.Xml;
 using Serilog;
 using StreamJsonRpc;
 using static OpenRewrite.Core.Rpc.RpcObjectData.ObjectState;
@@ -56,6 +57,7 @@ public class RewriteRpcServer
     private string? _recipesProjectDir;
     private JsonRpc? _jsonRpc;
     private DotNetBuildContext? _buildContext;
+    private Xml.CsprojParser? _csprojParser;
 
     /// <summary>
     /// Objects that have been parsed locally and are available for remote access.
@@ -921,6 +923,14 @@ public class RewriteRpcServer
                     VisitorOptions = new() { ["type"] = "org.openrewrite.csharp.tree.Cs" }
                 });
             }
+            else if (innerVisitor is XmlVisitor<ExecutionContext>)
+            {
+                response.EditPreconditions.Add(new Precondition
+                {
+                    VisitorName = "org.openrewrite.rpc.internal.FindTreesOfType",
+                    VisitorOptions = new() { ["type"] = "org.openrewrite.xml.tree.Xml$Document" }
+                });
+            }
         }
         catch
         {
@@ -1068,14 +1078,11 @@ public class RewriteRpcServer
             if (modified) modifiedCount++;
 
 
-            // Diff SearchResult IDs against the running set
+            // Always diff SearchResult IDs — visitors can add SearchResult markers
+            // without structurally modifying the tree (e.g., scan visitors).
             var searchStart = sw.ElapsedMilliseconds;
             List<string> searchResultIds;
             if (deleted)
-            {
-                searchResultIds = [];
-            }
-            else if (!modified)
             {
                 searchResultIds = [];
             }
@@ -1119,11 +1126,12 @@ public class RewriteRpcServer
         // Store final tree in localObjects
         if (tree != null)
         {
-            _localObjects[tree.Id.ToString()] = tree;
-            if (tree.Id.ToString() != request.TreeId)
+            var newId = tree.Id.ToString();
+            if (newId != request.TreeId)
             {
-                _localObjects[request.TreeId] = tree;
+                _localObjects.TryRemove(request.TreeId, out _);
             }
+            _localObjects[newId] = tree;
         }
 
         return new BatchVisitResponse { Results = results };
@@ -1205,10 +1213,10 @@ public class RewriteRpcServer
     public SourceFile ParseOnRemote(string sourcePath, string content, string? sourceFileType = null)
     {
         // Parse .csproj files locally using C# XmlParser + MSBuildProject marker
-        var csprojParser = new Xml.CsprojParser();
-        if (csprojParser.Accept(sourcePath))
+        _csprojParser ??= new Xml.CsprojParser();
+        if (_csprojParser.Accept(sourcePath))
         {
-            var doc = csprojParser.Parse(content, sourcePath);
+            var doc = _csprojParser.Parse(content, sourcePath);
             var id = doc.Id.ToString();
             _localObjects[id] = doc;
             return doc;
@@ -1302,6 +1310,8 @@ public class RewriteRpcServer
         _preparedRecipes.Clear();
         _recipeAccumulators.Clear();
         _executionContexts.Clear();
+        _buildContext = null;
+        _csprojParser = null;
     }
 
     /// <summary>
